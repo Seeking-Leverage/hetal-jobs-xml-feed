@@ -1,6 +1,6 @@
 # Hetal Retail job feed
 
-Public job pages and job feeds for Hetal Retail store audits. The app is mounted at `/jobs` on `https://www.hetalretail.com`. Indeed reads `/jobs/feed.xml`, Adzuna reads `/jobs/adzuna.xml`, and ZipRecruiter reads `/jobs/ziprecruiter.xml`. All three read `data/jobs.json`. A Hetalite who clicks a listing lands on `https://www.hetalretail.com/jobs/{referencenumber}` and can download the Hetal app.
+Public job pages and job feeds for Hetal Retail store audits. The app is mounted at `/jobs` on `https://www.hetalretail.com`. Indeed reads `/jobs/feed.xml`, Adzuna reads `/jobs/adzuna.xml`, and ZipRecruiter reads `/jobs/ziprecruiter.xml`. All three read `data/jobs.json`. A Hetalite who clicks a listing lands on `https://www.hetalretail.com/jobs/{slug}` and can download the Hetal app.
 
 Closed jobs stay out of every feed, and their pages return HTTP 410.
 
@@ -31,7 +31,7 @@ The script checks `/jobs/feed.xml`, `/jobs/adzuna.xml`, and `/jobs/ziprecruiter.
 - every feed URL returns 200 and the title, pay, city, state, ZIP, and description match
 - the download button uses that feed's `pid`, keeps `c=xml-feed-hetal-website`, and adds `af_adset`, `af_sub1`, and `af_sub2`
 - a page opened with no channel keeps `pid=xml-hetal`
-- every job URL in the feed is `/jobs/{referencenumber}` with no `channel` or `source`
+- every job URL in the feed is `/jobs/{slug}` with no `channel` or `source`
 - each job has `<priority>` from 1 to 5, with the newest Date Added week at 1
 
 Set `VALIDATE_BASE_URL` if the app is not on port 43123. Leave `SITE_URL` unset while validating locally so the feed URLs use the same host.
@@ -42,7 +42,8 @@ One object per visit:
 
 | Field | Notes |
 | --- | --- |
-| `referencenumber` | `HTL-{ZIP}-{YYYYMMDD}-{title_id}-{NN}`. Example: `HTL-03060-20261109-store-auditor-01`. The date is `date_posted` without hyphens. The title slug is lowercase words separated by hyphens, the same value as `title_id`. `NN` is a two-digit sequence, starting at `01`. Indeed uses this to tell listings apart. Never reuse a reference number. |
+| `referencenumber` | Same as `slug`. This is the Indeed id and the public URL. It never changes while the job is open. |
+| `slug` | Public URL id `HTL-{ZIP}-{title_id}`, or `HTL-{ZIP}-{title_id}-{n}` when two open jobs would collide. No date. Assigned the first time the ZIP is synced and reused until that ZIP leaves the sheet. |
 | `requisitionid` | Shared id. The same visit in several cities can share one requisition id. |
 | `title` | Job title only. Do not put the city, pay, or schedule in the title. |
 | `title_id` | Slug sent as the OneLink ad set (`af_adset`). Example: `store-auditor`. |
@@ -52,7 +53,9 @@ One object per visit:
 | `jobtype` | `contract` for this gig. `part-time` and `full-time` remain available for a different visit. |
 | `description_html` | HTML using `p`, `h2`, `ul`, `li`, `strong`, and `em`. Use real characters, not `&amp;` or `&lt;`. |
 | `status` | `open` or `closed`. Only `open` jobs are in the feed. |
-| `date_posted` | `YYYY-MM-DD`. This is the date in the feed. Do not use a future date. |
+| `date_posted` | Sheet Date Added (`YYYY-MM-DD`), kept for as long as the job stays open. This is Google `datePosted`. |
+| `content_updated` | Last day the title, copy, pay, or location changed. Sitemap `lastmod`. |
+| `valid_through` | `date_posted` plus 30 days, rolled forward 30 days from the sync date if that window has already passed. |
 
 `fixtures/sample-jobs.json` keeps the original sample visits for tests, including the closed Cambridge visit. They are not part of `data/jobs.json`.
 
@@ -72,7 +75,7 @@ That downloads the published CSV. No Google sign-in is required. To use a local 
 npm run sync-jobs -- path/to/jobs.csv
 ```
 
-Every unique valid 5-digit ZIP on the sheet can become a job. If a ZIP appears more than once, the latest Date Added is kept. Only the five newest Date Added weeks stay open. A sixth week on the sheet closes every ZIP from the oldest week automatically. Metro is stored for reporting and is left out of the pages and feeds. A ZIP that leaves the sheet is closed and dropped from the feed and sitemap. Running the sync again keeps an existing reference number for the same ZIP, day, and title.
+Every unique valid 5-digit ZIP on the sheet can become a job. If a ZIP appears more than once, the latest Date Added is kept. Only the five newest Date Added weeks stay open. A sixth week on the sheet closes every ZIP from the oldest week automatically. Metro is stored for reporting and is left out of the pages and feeds. A ZIP that leaves the sheet is closed and dropped from the feed and sitemap. Its stable URL returns 410. Re-adding the ZIP reopens the same slug, title, and Date Added. Running the sync again keeps that identity.
 
 Priority is recalculated on every sync. Distinct Date Added dates among the open weeks are the weeks. The newest date is `<priority>1</priority>`. Each older open date is 2, then 3, then 4, then 5. A new week on the sheet becomes 1, moves the previous weeks down, and drops the week that would have been 6. Priority does not create a second job for a ZIP.
 
@@ -84,9 +87,9 @@ The same sync runs before every production build. A GitHub Action also runs it a
 
 `config/titles.json` is the only file to edit for titles. Each entry has the exact title text, a `title_id` slug, `active`, and `weight` (default 1). Set `active` to false to pause a title. A weight above 1 keeps that title for that many days in a row.
 
-America/New_York decides the date. The first sheet sync of a day assigns the next active title to every open ZIP, then the list loops. `start_date` is day zero. Later syncs on that same date keep the title and the reference numbers. Each new date closes the previous day's jobs and gives every ZIP a new `HTL-{ZIP}-{YYYYMMDD}-{title_id}-{NN}` reference. The feed always has one open job per sheet ZIP. `data/title-history.json` stores one row per day with the date, title, and `title_id`.
+America/New_York decides the date. A new ZIP gets that day's title from the pool. An existing ZIP keeps the title that was stored with its slug, so Google sees one URL and one title for as long as the job is on the sheet. `start_date` is day zero for new ZIPs. The feed always has one open job per sheet ZIP. `data/title-history.json` stores one row per day with the date, title, and `title_id`.
 
-The page title, every feed, and the OneLink `af_adset` value all use that day's title. `af_sub2` is the reference number. `c` stays `xml-feed-hetal-website`.
+The page title, every feed, and the OneLink `af_adset` value use the job's stored title. `af_sub2` is the stable slug. `c` stays `xml-feed-hetal-website`. A dated URL `HTL-{ZIP}-{YYYYMMDD}-{title_id}-{NN}` 301s to that ZIP's open job (matching role if one exists, otherwise the ZIP's current open job). It returns 410 only when that ZIP has no open job.
 
 ## What a job page does
 
@@ -100,7 +103,7 @@ A page with no `channel` or `source` keeps `pid=xml-hetal`. The feed does not ad
 
 The page also includes JobPosting JSON-LD for Google for Jobs. There is no apply form and no sign-in. Candidates apply in the app.
 
-The public canonical URL is `https://www.hetalretail.com/jobs/{referencenumber}` with no `channel` or `source` query. Feed `<url>` values use that same address. A board may add a query later, and the page still points Google at the permanent URL. The old `/jobs/jobs/{referencenumber}` path redirects to that URL. `/jobs/sitemap.xml` lists the home page and the open jobs only, always on `https://www.hetalretail.com`.
+The public canonical URL is `https://www.hetalretail.com/jobs/{slug}` with no `channel` or `source` query. Feed `<url>` and `<referencenumber>` use that same id. Feed `<date>` is the sheet Date Added. A board may add a query later, and the page still points Google at the permanent URL. The old `/jobs/jobs/{id}` path redirects to the app URL. `/jobs/sitemap.xml` lists the home page and the open jobs only, always on `https://www.hetalretail.com`, with `lastmod` from `content_updated`.
 
 A closed job shows "This job is no longer available", returns 410, and does not include JobPosting markup. An unknown reference number returns 404.
 
@@ -116,8 +119,8 @@ With the dev server running, that checks the JSON-LD, the canonical URL, the vis
 
 Manual checks, after the public host is live:
 
-1. Open [Google's Rich Results Test](https://search.google.com/test/rich-results) and enter one canonical job URL, such as `https://www.hetalretail.com/jobs/HTL-03060-20261105-mystery-shopper-01`. Confirm the detected type is JobPosting and the required properties match the page.
-2. In Search Console, use URL Inspection on that same URL. The inspected URL must be the permanent `/jobs/{referencenumber}` address, not a feed URL with `channel`.
+1. Open [Google's Rich Results Test](https://search.google.com/test/rich-results) and enter one canonical job URL, such as `https://www.hetalretail.com/jobs/HTL-03060-in-store-auditor`. Confirm the detected type is JobPosting and the required properties match the page.
+2. In Search Console, use URL Inspection on that same URL. The inspected URL must be the permanent `/jobs/{slug}` address, not a feed URL with `channel`.
 3. Inspect a closed job URL and confirm Google sees HTTP 410 and no JobPosting.
 
 To tell Google when a job is published, updated, or closed:
@@ -137,7 +140,7 @@ npm run notify-google -- --reference HTL-03060-20261102-store-auditor-01 --actio
 
 ## Feed
 
-Each feed returns `Content-Type: application/xml` and lists only open jobs. Text fields are CDATA. Each job URL is `https://www.hetalretail.com/jobs/{referencenumber}` with no query string. Each job also has `<priority>` from 1 to 5. Boards that do not use priority can ignore that element.
+Each feed returns `Content-Type: application/xml` and lists only open jobs. Text fields are CDATA. Each job URL is `https://www.hetalretail.com/jobs/{slug}` with no query string. Each job also has `<priority>` from 1 to 5. Boards that do not use priority can ignore that element.
 
 | Feed | Path |
 | --- | --- |
@@ -147,7 +150,7 @@ Each feed returns `Content-Type: application/xml` and lists only open jobs. Text
 
 `https://www.hetalretail.com/feed.xml` is the Webflow site, not this app, so it returns Webflow’s 404. The footer link uses `/jobs/feed.xml`. To make the root address open the same file, add a Webflow 301 from `/feed.xml` to `/jobs/feed.xml`.
 
-Production feeds and the sitemap use `https://www.hetalretail.com`. They do not use localhost or a `vercel.app` host. Job links are `https://www.hetalretail.com/jobs/{referencenumber}`.
+Production feeds and the sitemap use `https://www.hetalretail.com`. They do not use localhost or a `vercel.app` host. Job links are `https://www.hetalretail.com/jobs/{slug}`.
 
 ## Environment
 

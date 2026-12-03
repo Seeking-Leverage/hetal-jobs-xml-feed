@@ -6,13 +6,25 @@ import { closedJobRewrite, closedReferencenumbers } from "../lib/closed";
 import { loadJobs } from "../lib/jobs";
 
 describe("closed job rewrite", () => {
-  it("rewrites a closed reference and leaves an open one alone", () => {
-    const closed = new Set(["HTL-03060-20261105-mystery-shopper-01"]);
+  it("rewrites a closed or dated reference and leaves an open slug alone", () => {
+    const closed = new Set(["HTL-03060-mystery-shopper"]);
+    const routes = {
+      openByZipTitle: { "35810|flexible-gig-shelf-auditor": "HTL-35810-flexible-gig-shelf-auditor" },
+      openByZip: { "35810": "HTL-35810-flexible-gig-shelf-auditor" },
+    };
+    assert.equal(
+      closedJobRewrite("/HTL-03060-mystery-shopper", "", closed),
+      "/closed/HTL-03060-mystery-shopper?__closed=1",
+    );
     assert.equal(
       closedJobRewrite("/HTL-03060-20261105-mystery-shopper-01", "", closed),
       "/closed/HTL-03060-20261105-mystery-shopper-01?__closed=1",
     );
-    assert.equal(closedJobRewrite("/HTL-35810-20261122-flexible-gig-shelf-auditor-01", "", closed), null);
+    assert.equal(
+      closedJobRewrite("/HTL-35810-20261122-in-store-auditor-01", "", closed, routes),
+      null,
+    );
+    assert.equal(closedJobRewrite("/HTL-35810-flexible-gig-shelf-auditor", "", closed, routes), null);
     assert.equal(closedJobRewrite("/jobs", "", closed), null);
   });
 

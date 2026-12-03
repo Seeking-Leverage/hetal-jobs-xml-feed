@@ -3,6 +3,7 @@ import Link from "next/link";
 import { formatLongDate } from "@/lib/format";
 import { buildJobPosting, serializeJsonLd } from "@/lib/jsonld";
 import { buildOnelink, type OnelinkAttribution } from "@/lib/onelink";
+import { jobPublicId } from "@/lib/job-url";
 import type { Job } from "@/lib/types";
 import { jobPath } from "@/lib/urls";
 
@@ -19,9 +20,9 @@ export function JobList({ jobs }: { jobs: Job[] }) {
   return (
     <ul className="mt-5 flex flex-col gap-3">
       {jobs.map((job) => (
-        <li key={job.referencenumber}>
+        <li key={jobPublicId(job)}>
           <Link
-            href={jobPath(job.referencenumber)}
+            href={jobPath(jobPublicId(job))}
             className="block border border-border bg-card px-4 py-4 text-foreground no-underline hover:border-foreground"
           >
             <span className="font-heading block text-xl leading-tight">{job.title}</span>
@@ -80,27 +81,37 @@ export function OpenJob({
         {`Posted ${formatLongDate(job.date_posted)}${
           job.valid_through ? ` · Open through ${formatLongDate(job.valid_through)}` : ""
         }. Reference `}
-        <span translate="no">{job.referencenumber}</span>.
+        <span translate="no">{jobPublicId(job)}</span>.
       </p>
     </article>
   );
 }
 
-export function ClosedJob({ job, openJobs }: { job: Job; openJobs: Job[] }) {
+export function ClosedJob({
+  job,
+  openJobs,
+  reference,
+}: {
+  job?: Job;
+  openJobs: Job[];
+  reference?: string;
+}) {
   return (
     <article>
       <p className="eyebrow text-muted-foreground">Closed</p>
-      <h1 className="mt-3 text-[2.25rem] leading-[1.15]">{job.title}</h1>
+      <h1 className="mt-3 text-[2.25rem] leading-[1.15]">{job?.title ?? "This visit has closed"}</h1>
       <p className="mt-5 border border-border bg-card px-4 py-4 text-[1.35rem] leading-snug">
         This job is no longer available
       </p>
-      <p className="mt-4 text-lg">
-        {job.city}, {job.state} <span translate="no">{job.postalcode}</span>
-        <span className="text-muted-foreground"> · United States</span>
-      </p>
+      {job ? (
+        <p className="mt-4 text-lg">
+          {job.city}, {job.state} <span translate="no">{job.postalcode}</span>
+          <span className="text-muted-foreground"> · United States</span>
+        </p>
+      ) : null}
       <p className="mt-2 text-sm text-muted-foreground">
-        Posted {formatLongDate(job.date_posted)}. Reference{" "}
-        <span translate="no">{job.referencenumber}</span>.
+        {job ? `Posted ${formatLongDate(job.date_posted)}. ` : ""}
+        Reference <span translate="no">{job ? jobPublicId(job) : (reference ?? "")}</span>.
       </p>
       <div className="mt-8">
         <h2 className="text-2xl">Open audits</h2>

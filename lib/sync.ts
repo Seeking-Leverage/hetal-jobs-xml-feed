@@ -1,15 +1,45 @@
+import { validThroughDate } from "./dates";
 import { JOB_PAY, JOB_TYPE, descriptionHtml } from "./description";
+import { isDatedJobRef, nextSlug } from "./job-url";
 import { compareJobs } from "./jobs";
 import { newestDateAddedWeeks, priorityByDateAdded } from "./priority";
-import { nextReference, planForDate, type TitlePool } from "./schedule";
+import { planForDate, type TitlePool } from "./schedule";
 import { uniqueZips, type SheetRow } from "./sheet";
 import type { Job } from "./types";
 
+function contentFingerprint(job: Job): string {
+  return [
+    job.title,
+    job.title_id,
+    job.description_html,
+    job.pay,
+    job.city,
+    job.state,
+    job.postalcode,
+  ].join("\0");
+}
+
+function findReusableJob(
+  jobs: Job[],
+  postalcode: string,
+  wasOpen: ReadonlySet<string>,
+): Job | undefined {
+  const forZip = jobs.filter((job) => job.postalcode === postalcode);
+  const slugged = forZip.filter((job) => job.slug);
+  if (slugged.length > 0) {
+    return (
+      slugged.find((job) => wasOpen.has(job.referencenumber) || wasOpen.has(job.slug ?? "")) ??
+      slugged[0]
+    );
+  }
+  return forZip.find((job) => wasOpen.has(job.referencenumber));
+}
+
 /**
- * One open job per sheet ZIP every day, all on that day's title.
- * Only the five newest Date Added weeks stay open. Older weeks close.
- * A ZIP that leaves the sheet stays closed.
- * A new date gets a new reference number and closes the previous day's jobs.
+ * One open job per sheet ZIP. The public slug and feed referencenumber are the
+ * same id, assigned once and reused while the ZIP stays on the sheet.
+ * Titles stay with that slug. New ZIPs take the day's title once.
+ * Only the five newest Date Added weeks stay open. A ZIP that leaves the sheet closes.
  */
 export function syncSheetJobs(
   rows: SheetRow[],
@@ -24,39 +54,68 @@ export function syncSheetJobs(
     .sort((a, b) => a.postalcode.localeCompare(b.postalcode));
   const priorities = priorityByDateAdded(places.map((place) => place.date_posted));
   const plan = planForDate(today, titles);
-  const jobs: Job[] = existing.map((job) => ({ ...job, status: "closed" }));
-  const used = new Set(jobs.map((job) => job.referencenumber));
+  const wasOpen = new Set(
+    existing
+      .filter((job) => job.status === "open")
+      .flatMap((job) => [job.referencenumber, job.slug].filter((id): id is string => Boolean(id))),
+  );
+  const jobs: Job[] = existing.map((job) => ({ ...job, status: "closed" as const }));
+  const usedSlugs = new Set(jobs.map((job) => job.slug).filter((slug): slug is string => Boolean(slug)));
+  for (const job of jobs) {
+    if (!isDatedJobRef(job.referencenumber)) usedSlugs.add(job.referencenumber);
+  }
 
   places.forEach((place, index) => {
-    const title = plan.titleAt(index);
-    const prior = jobs.find(
-      (job) =>
-        job.postalcode === place.postalcode &&
-        job.date_posted === plan.date &&
-        job.title_id === title.title_id,
-    );
-    if (prior) {
-      prior.status = "open";
-      prior.title = title.title;
-      prior.title_id = title.title_id;
-      prior.city = place.city;
-      prior.state = place.state;
-      prior.country = "US";
-      prior.metro = place.metro;
-      prior.pay = JOB_PAY;
-      prior.jobtype = JOB_TYPE;
-      prior.requisitionid = `REQ-${title.title_id.toUpperCase()}`;
-      prior.description_html = descriptionHtml(place.city, place.state, place.postalcode);
-      prior.valid_through = plan.validThrough;
-      prior.date_added = place.date_posted;
-      prior.priority = priorities.get(place.date_posted) ?? 5;
+    const stored = findReusableJob(jobs, place.postalcode, wasOpen);
+    const title = stored?.slug
+      ? { title: stored.title, title_id: stored.title_id }
+      : plan.titleAt(index);
+    const description_html = descriptionHtml(place.city, place.state, place.postalcode);
+    const dateAdded = place.date_posted;
+    const priority = priorities.get(place.date_posted) ?? 5;
+
+    if (stored) {
+      const before = contentFingerprint(stored);
+      const assigningSlug = !stored.slug;
+      stored.status = "open";
+      stored.title = title.title;
+      stored.title_id = title.title_id;
+      stored.city = place.city;
+      stored.state = place.state;
+      stored.country = "US";
+      stored.metro = place.metro;
+      stored.pay = JOB_PAY;
+      stored.jobtype = JOB_TYPE;
+      stored.requisitionid = `REQ-${title.title_id.toUpperCase()}`;
+      stored.description_html = description_html;
+      stored.date_added = dateAdded;
+      stored.priority = priority;
+      if (assigningSlug) {
+        stored.slug = nextSlug(place.postalcode, title.title_id, usedSlugs);
+        usedSlugs.add(stored.slug);
+        stored.date_posted = stored.date_added ?? dateAdded;
+        stored.content_updated = stored.date_posted;
+      }
+      stored.referencenumber = stored.slug ?? stored.referencenumber;
+      stored.valid_through = validThroughDate(stored.date_posted, today);
+      if (assigningSlug) {
+        stored.content_updated = stored.date_posted;
+      } else if (contentFingerprint(stored) !== before) {
+        stored.content_updated = today;
+      } else if (
+        !stored.content_updated ||
+        (stored.content_updated === today && stored.date_posted !== today)
+      ) {
+        stored.content_updated = stored.date_posted;
+      }
       return;
     }
 
-    const referencenumber = nextReference(place.postalcode, plan.date, title.title_id, used);
-    used.add(referencenumber);
+    const slug = nextSlug(place.postalcode, title.title_id, usedSlugs);
+    usedSlugs.add(slug);
     jobs.push({
-      referencenumber,
+      referencenumber: slug,
+      slug,
       requisitionid: `REQ-${title.title_id.toUpperCase()}`,
       title: title.title,
       title_id: title.title_id,
@@ -67,12 +126,13 @@ export function syncSheetJobs(
       metro: place.metro,
       pay: JOB_PAY,
       jobtype: JOB_TYPE,
-      description_html: descriptionHtml(place.city, place.state, place.postalcode),
+      description_html,
       status: "open",
-      date_posted: plan.date,
-      date_added: place.date_posted,
-      priority: priorities.get(place.date_posted) ?? 5,
-      valid_through: plan.validThrough,
+      date_posted: dateAdded,
+      content_updated: dateAdded,
+      date_added: dateAdded,
+      priority,
+      valid_through: validThroughDate(dateAdded, today),
     });
   });
 

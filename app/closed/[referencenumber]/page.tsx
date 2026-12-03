@@ -16,7 +16,7 @@ export async function generateMetadata({ params }: ClosedPageProps): Promise<Met
   const { referencenumber } = await params;
   try {
     const job = findJob(referencenumber);
-    if (!job || job.status !== "closed") {
+    if (job && job.status !== "closed") {
       return { title: "Job not found", robots: { index: false, follow: false } };
     }
   } catch {
@@ -39,7 +39,7 @@ export default async function ClosedJobPage({ params }: ClosedPageProps) {
     }
     throw error;
   }
-  if (!job || job.status !== "closed") notFound();
+  if (job?.status === "open") notFound();
   let stillOpen;
   try {
     stillOpen = openJobs();
@@ -49,5 +49,5 @@ export default async function ClosedJobPage({ params }: ClosedPageProps) {
     }
     throw error;
   }
-  return <ClosedJob job={job} openJobs={stillOpen} />;
+  return <ClosedJob job={job} openJobs={stillOpen} reference={referencenumber} />;
 }

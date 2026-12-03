@@ -43,7 +43,7 @@ describe("Google JobPosting", () => {
     );
     const blocks = openHtml.match(/application\/ld\+json/g) ?? [];
     assert.equal(blocks.length, 1);
-    assert.equal(openHtml.includes(nashua.referencenumber), true);
+    assert.equal(openHtml.includes(nashua.slug ?? nashua.referencenumber), true);
     assert.equal(openHtml.includes("baseSalary"), false);
     const closedHtml = renderToStaticMarkup(
       ClosedJob({ job: cambridge, openJobs: [nashua] }),
@@ -61,10 +61,10 @@ describe("sitemap", () => {
     const urls = sitemapJobUrls(sample, site);
     assert.equal(urls.length, 3);
     assert.equal(
-      urls.includes(`${site}/jobs/${nashua.referencenumber}`),
+      urls.includes(`${site}/jobs/${nashua.slug}`),
       true,
     );
-    assert.equal(urls.some((url) => url.includes(cambridge.referencenumber)), false);
+    assert.equal(urls.some((url) => url.includes(cambridge.slug ?? cambridge.referencenumber)), false);
     assert.equal(urls.some((url) => url.includes("?")), false);
   });
 });
@@ -79,13 +79,14 @@ describe("Indexing API notices", () => {
     const original = live();
     const previous: IndexingState = {
       jobs: {
-        [original.referencenumber]: { hash: jobContentHash(original) },
-        "HTL-02139-20260915-store-auditor-01": { hash: "old" },
+        [original.slug ?? original.referencenumber]: { hash: jobContentHash(original) },
+        "HTL-02139-store-auditor": { hash: "old" },
       },
     };
     const changed = live({ title: "Retail Merchandiser" });
     const added = live({
       referencenumber: "HTL-07094-20261102-retail-merchandiser-01",
+      slug: "HTL-07094-retail-merchandiser",
       postalcode: "07094",
       title: "Retail Merchandiser",
       title_id: "retail-merchandiser",
@@ -94,19 +95,19 @@ describe("Indexing API notices", () => {
     assert.deepEqual(
       notices.map((notice) => [notice.action, notice.type, notice.referencenumber]),
       [
-        ["updated", "URL_UPDATED", original.referencenumber],
-        ["published", "URL_UPDATED", added.referencenumber],
-        ["deleted", "URL_DELETED", "HTL-02139-20260915-store-auditor-01"],
+        ["updated", "URL_UPDATED", original.slug],
+        ["published", "URL_UPDATED", added.slug],
+        ["deleted", "URL_DELETED", "HTL-02139-store-auditor"],
       ],
     );
-    assert.equal(notices[0].url, `${site}/jobs/${original.referencenumber}`);
+    assert.equal(notices[0].url, `${site}/jobs/${original.slug}`);
     assert.equal(notices[2].url.includes("?"), false);
 
     const succeeded = new Set(notices.map((notice) => notice.referencenumber));
     const next = stateAfterNotices([changed, added], previous, notices, succeeded);
-    assert.equal(next.jobs[original.referencenumber].hash, jobContentHash(changed));
-    assert.equal(next.jobs[added.referencenumber].hash, jobContentHash(added));
-    assert.equal(next.jobs["HTL-02139-20260915-store-auditor-01"], undefined);
+    assert.equal(next.jobs[original.slug ?? ""].hash, jobContentHash(changed));
+    assert.equal(next.jobs[added.slug ?? ""].hash, jobContentHash(added));
+    assert.equal(next.jobs["HTL-02139-store-auditor"], undefined);
 
     const again = planIndexingNotices([changed, added], next, site);
     assert.deepEqual(again, []);

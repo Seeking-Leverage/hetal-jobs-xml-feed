@@ -6,7 +6,15 @@ import { XMLValidator } from "fast-xml-parser";
 import { getCompanyName, getFeedEmail, getOnelinkBaseUrl } from "../lib/config";
 import { loadJobs } from "../lib/jobs";
 import { priorityByDateAdded } from "../lib/priority";
-import { parseTitlePool, planForDate } from "../lib/schedule";
+import { validThroughDate } from "../lib/dates";
+import {
+  buildJobRoutes,
+  isDatedJobRef,
+  isStableSlug,
+  jobPublicId,
+  stableSlugForDatedRef,
+} from "../lib/job-url";
+import { parseTitlePool } from "../lib/schedule";
 import { todayInNewYork } from "../lib/sheet";
 import type { Job } from "../lib/types";
 
@@ -120,30 +128,30 @@ async function main() {
   ok(`${open.length} open and ${closed.length} closed in data/jobs.json`);
 
   const fixtureRefs = [
-    "HTL-03060-20261101-store-auditor-01",
-    "HTL-07094-20261102-store-auditor-01",
-    "HTL-07601-20261103-store-auditor-01",
-    "HTL-02139-20260915-store-auditor-01",
+    "HTL-03060-store-auditor",
+    "HTL-07094-store-auditor",
+    "HTL-07601-store-auditor",
+    "HTL-02139-store-auditor",
   ];
   const today = todayInNewYork();
-  const plan = planForDate(
-    today,
-    parseTitlePool(JSON.parse(fs.readFileSync(path.join(process.cwd(), "config", "titles.json"), "utf8"))),
+  parseTitlePool(
+    JSON.parse(fs.readFileSync(path.join(process.cwd(), "config", "titles.json"), "utf8")),
   );
-  const matchesPlan =
+  const matchesStable =
     new Set(open.map((job) => job.postalcode)).size === open.length &&
+    new Set(open.map((job) => job.slug)).size === open.length &&
     open.length >= 100 &&
     open.every(
       (job) =>
-        job.date_posted === plan.date &&
-        job.valid_through === plan.validThrough &&
-        job.title_id === plan.title.title_id &&
-        job.title === plan.title.title,
+        Boolean(job.slug) &&
+        isStableSlug(job.slug ?? "") &&
+        !isDatedJobRef(job.slug ?? "") &&
+        job.valid_through === validThroughDate(job.date_posted, today),
     );
-  if (!matchesPlan) {
-    fail(`open jobs do not match the ${today} plan`);
+  if (!matchesStable) {
+    fail(`open jobs do not have stable slugs and a 30-day validThrough for ${today}`);
   } else {
-    ok(`${open.length} open jobs use ${plan.title.title} on ${today}`);
+    ok(`${open.length} open jobs use stable public slugs on ${today}`);
   }
   const ranks = priorityByDateAdded(open.map((job) => job.date_added ?? ""));
   if (
@@ -282,13 +290,9 @@ async function main() {
       continue;
     }
 
-    const expectedPrefix = `HTL-${job.postalcode}-${job.date_posted.replaceAll("-", "")}-${job.title_id}-`;
-    if (
-      !/^HTL-\d{5}-\d{8}-[a-z0-9]+(?:-[a-z0-9]+)*-\d{2}$/.test(row.referencenumber) ||
-      !row.referencenumber.startsWith(expectedPrefix)
-    ) {
+    if (row.referencenumber !== jobPublicId(job) || isDatedJobRef(row.referencenumber)) {
       fail(
-        `${job.referencenumber} must be ${expectedPrefix}NN so the feed, page, and af_sub2 share one permanent id`,
+        `${job.referencenumber} must be the stable public slug ${jobPublicId(job)}, with no date`,
       );
     }
 
@@ -335,8 +339,11 @@ async function main() {
         `${job.referencenumber} url origin ${feedUrl.origin} does not match ${origin}. Unset SITE_URL when validating locally.`,
       );
     }
-    if (feedUrl.pathname !== `/jobs/${job.referencenumber}` || feedUrl.pathname.includes("/jobs/jobs/")) {
-      fail(`${job.referencenumber} url path is ${feedUrl.pathname}, expected /jobs/${job.referencenumber}`);
+    if (feedUrl.pathname !== `/jobs/${jobPublicId(job)}` || feedUrl.pathname.includes("/jobs/jobs/")) {
+      fail(`${job.referencenumber} url path is ${feedUrl.pathname}, expected /jobs/${jobPublicId(job)}`);
+    }
+    if (isDatedJobRef(jobPublicId(job))) {
+      fail(`${job.referencenumber} public URL still contains a date`);
     }
     if (feedUrl.search !== "") {
       fail(`${job.referencenumber} url must have no query string, received ${feedUrl.search}`);
@@ -420,7 +427,7 @@ async function main() {
   ok("feed pages match title, pay, location, description, and pid=xml-hetal");
 
   if (open[0]) {
-    const plain = await fetch(`${base}/${encodeURIComponent(open[0].referencenumber)}`, {
+    const plain = await fetch(`${base}/${encodeURIComponent(jobPublicId(open[0]))}`, {
       redirect: "manual",
       signal: AbortSignal.timeout(15000),
     });
@@ -449,7 +456,7 @@ async function main() {
     }
 
     const tagged = await fetch(
-      `${base}/${encodeURIComponent(open[0].referencenumber)}?channel=adzuna&source=Adzuna`,
+      `${base}/${encodeURIComponent(jobPublicId(open[0]))}?channel=adzuna&source=Adzuna`,
       { redirect: "manual", signal: AbortSignal.timeout(15000) },
     );
     const taggedHtml = await tagged.text();
@@ -472,29 +479,55 @@ async function main() {
     }
   }
 
-  for (const job of closed) {
-    const page = await fetch(`${base}/${encodeURIComponent(job.referencenumber)}`, {
+  const routes = buildJobRoutes(jobs);
+  const closedSlugs = closed.filter((job) => job.slug);
+  for (const job of closedSlugs) {
+    const page = await fetch(`${base}/${encodeURIComponent(job.slug ?? job.referencenumber)}`, {
       redirect: "manual",
       signal: AbortSignal.timeout(15000),
     });
     const html = await page.text();
     if (page.status !== 410) {
-      fail(`${job.referencenumber} returned ${page.status}, expected 410`);
+      fail(`${job.slug} returned ${page.status}, expected 410`);
       continue;
     }
     if (!/no longer available/i.test(html)) {
-      fail(`${job.referencenumber} 410 page is missing the no longer available message`);
+      fail(`${job.slug} 410 page is missing the no longer available message`);
       continue;
     }
     if (/hetalretail\.onelink\.me|[?&]af_sub2=/i.test(html)) {
-      fail(`${job.referencenumber} closed page still includes the apply link`);
+      fail(`${job.slug} closed page still includes the apply link`);
       continue;
     }
     if (!html.includes(job.postalcode)) {
-      fail(`${job.referencenumber} closed page dropped ZIP ${job.postalcode}`);
+      fail(`${job.slug} closed page dropped ZIP ${job.postalcode}`);
       continue;
     }
-    ok(`${job.referencenumber} returns 410 and says the job is no longer available`);
+    ok(`${job.slug} returns 410 and says the job is no longer available`);
+  }
+  for (const dated of [
+    "HTL-07086-20261129-in-store-auditor-01",
+    "HTL-90241-20261127-shelf-auditor-fast-cash-01",
+    "HTL-56301-20261123-shelf-auditor-fast-cash-01",
+  ]) {
+    const page = await fetch(`${base}/${encodeURIComponent(dated)}`, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(15000),
+    });
+    const slug = stableSlugForDatedRef(dated, routes);
+    if (slug) {
+      if (page.status !== 301 && page.status !== 308) {
+        fail(`${dated} returned ${page.status}, expected 301 to ${slug}`);
+      } else if (!(page.headers.get("location") ?? "").includes(slug)) {
+        fail(`${dated} redirected to ${page.headers.get("location")}, expected ${slug}`);
+      } else {
+        ok(`${dated} redirects to ${slug}`);
+      }
+    } else if (page.status !== 410) {
+      fail(`${dated} returned ${page.status}, expected 410`);
+    } else {
+      ok(`${dated} returns 410 because that ZIP has no open job`);
+    }
   }
 
   async function checkChannelFeed(options: {

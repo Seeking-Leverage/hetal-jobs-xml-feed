@@ -4,6 +4,7 @@ import { formatLongDate } from "../lib/format";
 import { jobPostingIssues } from "../lib/jsonld";
 import { loadJobs } from "../lib/jobs";
 import type { Job } from "../lib/types";
+import { jobPublicId } from "../lib/job-url";
 import { jobCanonicalUrl, sitemapJobUrls } from "../lib/urls";
 
 const passes: string[] = [];
@@ -79,12 +80,12 @@ async function main() {
     ok("sitemap lists only the open job URLs");
   }
   for (const job of open) {
-    const canonical = jobCanonicalUrl(base, job.referencenumber);
+    const canonical = jobCanonicalUrl(base, jobPublicId(job));
     if (!locs.includes(canonical)) fail(`sitemap is missing ${canonical}`);
   }
   for (const job of closed) {
-    if (sitemapXml.includes(job.referencenumber)) {
-      fail(`sitemap includes closed job ${job.referencenumber}`);
+    if (job.slug && sitemapXml.includes(job.slug)) {
+      fail(`sitemap includes closed job ${job.slug}`);
     }
   }
   if (locs.some((loc) => loc.includes("?"))) fail("sitemap job URL contains a query string");
@@ -103,22 +104,22 @@ async function main() {
   }
   if (open[0]) await checkChannelCanonical(base, open[0]);
   if (failures.length === failuresBeforePages) {
-    ok("open job pages expose one JobPosting and the canonical referencenumber URL");
+    ok("open job pages expose one JobPosting and the canonical stable URL");
   }
 
-  for (const job of closed) {
-    const response = await fetch(`${base}/${encodeURIComponent(job.referencenumber)}`, {
+  for (const job of closed.filter((entry) => entry.slug)) {
+    const response = await fetch(`${base}/${encodeURIComponent(job.slug ?? "")}`, {
       redirect: "manual",
       signal: AbortSignal.timeout(15000),
     });
     const html = await response.text();
     if (response.status !== 410) {
-      fail(`${job.referencenumber} returned ${response.status}, expected 410`);
+      fail(`${job.slug} returned ${response.status}, expected 410`);
       continue;
     }
     const postings = jsonLdBlocks(html).filter((block) => JSON.stringify(block).includes("JobPosting"));
-    if (postings.length > 0) fail(`${job.referencenumber} 410 page still includes JobPosting`);
-    else ok(`${job.referencenumber} returns 410 without JobPosting`);
+    if (postings.length > 0) fail(`${job.slug} 410 page still includes JobPosting`);
+    else ok(`${job.slug} returns 410 without JobPosting`);
   }
   if (closed.length === 0) ok("no closed jobs are in data/jobs.json");
 
@@ -133,7 +134,7 @@ async function main() {
 }
 
 async function checkOpenPage(base: string, job: Job, company: string) {
-  const canonical = jobCanonicalUrl(base, job.referencenumber);
+  const canonical = jobCanonicalUrl(base, jobPublicId(job));
   const response = await fetch(canonical, { redirect: "manual", signal: AbortSignal.timeout(15000) });
   const html = await response.text();
   if (response.status !== 200) {
@@ -189,7 +190,7 @@ async function checkOpenPage(base: string, job: Job, company: string) {
     company,
     COMPANY_SITE_URL,
     `Posted ${formatLongDate(job.date_posted)}`,
-    job.referencenumber,
+    jobPublicId(job),
   ];
   if (job.valid_through) visible.push(`Open through ${formatLongDate(job.valid_through)}`);
   for (const snippet of visible) {
@@ -198,7 +199,7 @@ async function checkOpenPage(base: string, job: Job, company: string) {
 }
 
 async function checkChannelCanonical(base: string, job: Job) {
-  const canonical = jobCanonicalUrl(base, job.referencenumber);
+  const canonical = jobCanonicalUrl(base, jobPublicId(job));
   const response = await fetch(`${canonical}?channel=adzuna`, {
     redirect: "manual",
     signal: AbortSignal.timeout(15000),

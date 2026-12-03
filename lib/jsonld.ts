@@ -1,4 +1,5 @@
 import { COMPANY_SITE_URL, getCompanyName } from "./config";
+import { isDatedJobRef, jobPublicId } from "./job-url";
 import type { Job } from "./types";
 import { jobCanonicalUrl } from "./urls";
 
@@ -29,7 +30,7 @@ export function validThroughTimestamp(isoDate: string): string {
 
 export function buildJobPosting(job: Job, siteUrl: string) {
   const company = getCompanyName();
-  const url = jobCanonicalUrl(siteUrl, job.referencenumber);
+  const url = jobCanonicalUrl(siteUrl, jobPublicId(job));
 
   return {
     "@context": "https://schema.org" as const,
@@ -43,7 +44,7 @@ export function buildJobPosting(job: Job, siteUrl: string) {
     identifier: {
       "@type": "PropertyValue" as const,
       name: company,
-      value: job.referencenumber,
+      value: jobPublicId(job),
     },
     hiringOrganization: {
       "@type": "Organization" as const,
@@ -76,7 +77,7 @@ export function jobPostingIssues(job: Job, siteUrl: string): string[] {
   const schema: JobPostingSchema = buildJobPosting(job, siteUrl);
   const issues: string[] = [];
   const address = schema.jobLocation.address;
-  const canonical = jobCanonicalUrl(siteUrl, job.referencenumber);
+  const canonical = jobCanonicalUrl(siteUrl, jobPublicId(job));
 
   if (!schema.title.trim() || schema.title !== job.title) issues.push("title must match the job title");
   if (schema.description === schema.title) issues.push("description must not be the title");
@@ -102,7 +103,12 @@ export function jobPostingIssues(job: Job, siteUrl: string): string[] {
   if (address.addressLocality !== job.city) issues.push("addressLocality must match the city");
   if (address.addressRegion !== job.state) issues.push("addressRegion must match the state");
   if (address.postalCode !== job.postalcode) issues.push("postalCode must match the ZIP");
-  if (schema.url !== canonical || !schema.url.includes(job.referencenumber) || schema.url.includes("?")) {
+  if (
+    schema.url !== canonical ||
+    !schema.url.includes(jobPublicId(job)) ||
+    isDatedJobRef(jobPublicId(job)) ||
+    schema.url.includes("?")
+  ) {
     issues.push("url must be the permanent canonical job URL");
   }
   if (job.valid_through) {
@@ -113,8 +119,8 @@ export function jobPostingIssues(job: Job, siteUrl: string): string[] {
   } else if ("validThrough" in schema) {
     issues.push("validThrough must be omitted when the visit has no expiration date");
   }
-  if (schema.identifier.value !== job.referencenumber) {
-    issues.push("identifier.value must be the referencenumber");
+  if (schema.identifier.value !== jobPublicId(job)) {
+    issues.push("identifier.value must be the public job slug");
   }
   if (schema.directApply !== false) issues.push("directApply must be false");
   if (schema.employmentType !== EMPLOYMENT_TYPE[job.jobtype]) {

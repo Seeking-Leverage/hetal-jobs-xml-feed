@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 
+import { jobPublicId } from "./job-url";
 import type { Job } from "./types";
 import { jobCanonicalUrl } from "./urls";
 
@@ -51,31 +52,32 @@ export function planIndexingNotices(
   siteUrl: string,
 ): IndexingNotice[] {
   const notices: IndexingNotice[] = [];
-  const byRef = new Map(jobs.map((job) => [job.referencenumber, job]));
+  const byId = new Map(jobs.map((job) => [jobPublicId(job), job]));
 
   for (const job of jobs) {
     if (job.status !== "open") continue;
-    const url = jobCanonicalUrl(siteUrl, job.referencenumber);
-    const prior = previous.jobs[job.referencenumber];
+    const id = jobPublicId(job);
+    const url = jobCanonicalUrl(siteUrl, id);
+    const prior = previous.jobs[id];
     if (!prior) {
       notices.push({
         action: "published",
         type: "URL_UPDATED",
-        referencenumber: job.referencenumber,
+        referencenumber: id,
         url,
       });
     } else if (prior.hash !== jobContentHash(job)) {
       notices.push({
         action: "updated",
         type: "URL_UPDATED",
-        referencenumber: job.referencenumber,
+        referencenumber: id,
         url,
       });
     }
   }
 
   for (const referencenumber of Object.keys(previous.jobs)) {
-    const job = byRef.get(referencenumber);
+    const job = byId.get(referencenumber);
     if (job?.status === "open") continue;
     notices.push({
       action: "deleted",
@@ -94,20 +96,22 @@ export function noticeForAction(
   action: IndexingAction,
   siteUrl: string,
 ): IndexingNotice {
-  const job = jobs.find((item) => item.referencenumber === referencenumber);
-  const url = jobCanonicalUrl(siteUrl, referencenumber);
+  const job = jobs.find(
+    (item) => item.referencenumber === referencenumber || item.slug === referencenumber,
+  );
+  const url = jobCanonicalUrl(siteUrl, job ? jobPublicId(job) : referencenumber);
   if (action === "deleted") {
     if (job?.status === "open") {
       throw new Error(
         `${referencenumber} is still open. Close it and return 410 before sending URL_DELETED.`,
       );
     }
-    return { action, type: "URL_DELETED", referencenumber, url };
+    return { action, type: "URL_DELETED", referencenumber: job ? jobPublicId(job) : referencenumber, url };
   }
   if (!job || job.status !== "open") {
     throw new Error(`${referencenumber} is not an open job, so it cannot be ${action}.`);
   }
-  return { action, type: "URL_UPDATED", referencenumber, url };
+  return { action, type: "URL_UPDATED", referencenumber: jobPublicId(job), url };
 }
 
 export function stateAfterNotices(
@@ -117,14 +121,14 @@ export function stateAfterNotices(
   succeeded: Set<string>,
 ): IndexingState {
   const next: IndexingState = { jobs: { ...previous.jobs } };
-  const byRef = new Map(jobs.map((job) => [job.referencenumber, job]));
+  const byId = new Map(jobs.map((job) => [jobPublicId(job), job]));
   for (const notice of notices) {
     if (!succeeded.has(notice.referencenumber)) continue;
     if (notice.type === "URL_DELETED") {
       delete next.jobs[notice.referencenumber];
       continue;
     }
-    const job = byRef.get(notice.referencenumber);
+    const job = byId.get(notice.referencenumber);
     if (job) next.jobs[notice.referencenumber] = { hash: jobContentHash(job) };
   }
   return next;

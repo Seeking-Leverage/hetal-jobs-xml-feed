@@ -6,27 +6,30 @@ import sampleJobs from "../fixtures/sample-jobs.json";
 import { openingLine } from "../lib/description";
 import { loadJobs, parseJobs } from "../lib/jobs";
 import { priorityByDateAdded } from "../lib/priority";
-import { parseTitlePool, planForDate } from "../lib/schedule";
+import { isDatedJobRef, isStableSlug } from "../lib/job-url";
+import { parseTitlePool } from "../lib/schedule";
 import { todayInNewYork } from "../lib/sheet";
+import { validThroughDate } from "../lib/dates";
 
 describe("production jobs.json", () => {
-  it("matches today's title and leaves the sample fixtures out", () => {
+  it("gives each open ZIP a stable slug and honest dates", () => {
     const jobs = loadJobs();
     const open = jobs.filter((job) => job.status === "open");
     const today = todayInNewYork();
-    const plan = planForDate(today, parseTitlePool(titlesFile));
+    parseTitlePool(titlesFile);
     assert.ok(open.length >= 100, `expected the sheet ZIPs to be open, found ${open.length}`);
     assert.equal(new Set(open.map((job) => job.postalcode)).size, open.length);
+    assert.equal(new Set(open.map((job) => job.slug)).size, open.length);
     assert.equal(
       open.every(
         (job) =>
-          job.date_posted === plan.date &&
-          job.valid_through === plan.validThrough &&
-          job.title === plan.title.title &&
-          job.title_id === plan.title.title_id &&
-          job.referencenumber.startsWith(
-            `HTL-${job.postalcode}-${plan.date.replaceAll("-", "")}-${job.title_id}-`,
-          ),
+          Boolean(job.slug) &&
+          isStableSlug(job.slug ?? "") &&
+          !isDatedJobRef(job.slug ?? "") &&
+          job.date_posted === (job.date_added ?? job.date_posted) &&
+          job.valid_through === validThroughDate(job.date_posted, today) &&
+          job.referencenumber === job.slug &&
+          !isDatedJobRef(job.referencenumber),
       ),
       true,
     );
@@ -49,5 +52,8 @@ describe("production jobs.json", () => {
     );
     const fixtures = new Set(parseJobs(sampleJobs).map((job) => job.referencenumber));
     assert.equal(jobs.some((job) => fixtures.has(job.referencenumber)), false);
+    const lastmods = new Set(open.map((job) => job.content_updated || job.date_posted));
+    assert.ok(lastmods.size > 1, "sitemap lastmod values must not all be the same day");
+    assert.equal(lastmods.has(today) && lastmods.size === 1, false);
   });
 });

@@ -1,14 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import closedRefs from "./data/closed-refs.json";
-import { closedJobRewrite, decodeReferencenumber } from "./lib/closed";
+import jobRoutes from "./data/job-routes.json";
+import { closedJobRewrite, datedJobRedirect, decodeReferencenumber } from "./lib/closed";
+import { asJobRoutes } from "./lib/job-url";
 
 const closed = new Set(closedRefs);
+const routes = asJobRoutes(jobRoutes);
 
 /**
  * Edge middleware. Next.js 16 proxy.ts runs as Node middleware on Webflow Cloud
  * and crashes on a Cookie header (`undefined.parse`). This file stays on Edge
- * and only consults the closed-reference list, not data/jobs.json.
+ * and only consults the closed-reference list and ZIP maps, not data/jobs.json.
  */
 export function middleware(request: NextRequest) {
   const url = request.nextUrl.clone();
@@ -29,7 +32,13 @@ export function middleware(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  const rewrite = closedJobRewrite(pathname, url.search, closed);
+  const redirectTo = datedJobRedirect(pathname, routes);
+  if (redirectTo) {
+    url.pathname = redirectTo;
+    return NextResponse.redirect(url, 301);
+  }
+
+  const rewrite = closedJobRewrite(pathname, url.search, closed, routes);
   if (!rewrite) return NextResponse.next();
   const target = new URL(rewrite, "https://www.hetalretail.com");
   url.pathname = target.pathname;

@@ -37,17 +37,17 @@ export function publicSiteOrigin(candidate?: string, production = process.env.NO
 }
 
 /** App route. Next.js adds the /jobs base path on its own. */
-export function jobPath(referencenumber: string): string {
-  return `/${encodeURIComponent(referencenumber)}`;
+export function jobPath(publicId: string): string {
+  return `/${encodeURIComponent(publicId)}`;
 }
 
 /** Permanent public URL for one visit. No channel or source query. */
 export function jobCanonicalUrl(
   siteUrl: string,
-  referencenumber: string,
+  publicId: string,
   production?: boolean,
 ): string {
-  return `${publicSiteOrigin(siteUrl, production)}${mountPath()}/${encodeURIComponent(referencenumber)}`;
+  return `${publicSiteOrigin(siteUrl, production)}${mountPath()}/${encodeURIComponent(publicId)}`;
 }
 
 export function jobsHomeUrl(siteUrl?: string): string {
@@ -55,11 +55,11 @@ export function jobsHomeUrl(siteUrl?: string): string {
 }
 
 export function sitemapJobUrls(
-  jobs: Array<{ status: string; referencenumber: string }>,
+  jobs: Array<{ status: string; slug?: string; referencenumber: string }>,
   origin: string,
 ): string[] {
   return jobs
     .filter((job) => job.status === "open")
-    .map((job) => jobCanonicalUrl(origin, job.referencenumber));
+    .map((job) => jobCanonicalUrl(origin, job.slug || job.referencenumber));
 }
 

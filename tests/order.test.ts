@@ -20,6 +20,7 @@ function visit(
   return {
     referencenumber:
       overrides.referencenumber ?? `HTL-${overrides.postalcode}-20261117-store-auditor-01`,
+    slug: overrides.slug ?? `HTL-${overrides.postalcode}-store-auditor`,
     requisitionid: "REQ-STORE-AUDITOR",
     title: "On-Demand Store Auditor",
     title_id: "store-auditor",
@@ -172,7 +173,7 @@ describe("production order", () => {
       sitemap()
         .slice(1)
         .map((entry) => entry.url),
-      open.map((job) => jobCanonicalUrl(jobsHomeUrl(), job.referencenumber)),
+      open.map((job) => jobCanonicalUrl(jobsHomeUrl(), job.slug ?? job.referencenumber)),
     );
   });
 });

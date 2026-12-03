@@ -1,4 +1,5 @@
 import { JobsDataError, getCompanyName, getFeedEmail } from "./config";
+import { jobPublicId } from "./job-url";
 import { openJobs } from "./jobs";
 import type { Job } from "./types";
 import { jobCanonicalUrl, publicSiteOrigin } from "./urls";
@@ -40,7 +41,7 @@ export function buildFeedXml(jobs: Job[], siteUrl: string): string {
         ["date", job.date_posted],
         ["referencenumber", job.referencenumber],
         ["requisitionid", job.requisitionid],
-        ["url", jobCanonicalUrl(siteUrl, job.referencenumber)],
+        ["url", jobCanonicalUrl(siteUrl, jobPublicId(job))],
         ["company", company],
         ["city", job.city],
         ["state", job.state],
@@ -76,7 +77,7 @@ export function buildAdzunaFeedXml(jobs: Job[], siteUrl: string): string {
         tag("title", job.title),
         tag("id", job.referencenumber),
         tag("description", job.description_html),
-        tag("url", jobCanonicalUrl(siteUrl, job.referencenumber)),
+        tag("url", jobCanonicalUrl(siteUrl, jobPublicId(job))),
         tag("location", `${job.city}, ${job.state}`),
         tag("postcode", job.postalcode),
         tag("country", job.country),
@@ -111,7 +112,7 @@ export function buildZipRecruiterFeedXml(jobs: Job[], siteUrl: string): string {
         tag("referencenumber", job.referencenumber),
         tag("title", job.title),
         tag("date", `${job.date_posted}T00:00:00Z`),
-        tag("url", jobCanonicalUrl(siteUrl, job.referencenumber)),
+        tag("url", jobCanonicalUrl(siteUrl, jobPublicId(job))),
         tag("company", company),
         tag("city", job.city),
         tag("state", job.state),

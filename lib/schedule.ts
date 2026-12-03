@@ -136,21 +136,3 @@ export function recordTitleDay(
   next.sort((a, b) => a.date.localeCompare(b.date));
   return next;
 }
-
-function sequence(number: number): string {
-  return String(number).padStart(2, "0");
-}
-
-export function nextReference(
-  postalcode: string,
-  date: string,
-  titleId: string,
-  used: Set<string>,
-): string {
-  const prefix = `HTL-${postalcode}-${date.replaceAll("-", "")}-${titleId}-`;
-  for (let number = 1; number <= 99; number += 1) {
-    const candidate = `${prefix}${sequence(number)}`;
-    if (!used.has(candidate)) return candidate;
-  }
-  throw new JobsDataError(`No unused reference number remains for ${prefix}.`);
-}

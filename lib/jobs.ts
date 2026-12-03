@@ -4,6 +4,7 @@ import path from "node:path";
 import rawJobs from "../data/jobs.json";
 import { decodeReferencenumber } from "./closed";
 import { JobsDataError } from "./config";
+import { isDatedJobRef, isStableSlug, parseDatedJobRef } from "./job-url";
 import type { Priority } from "./priority";
 import { JOB_STATUSES, JOB_TYPES, type Job, type JobStatus, type JobType } from "./types";
 
@@ -11,7 +12,6 @@ const ENTITY = /&(?:#\d+|#x[0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]+);/;
 const PAY_PATTERN =
   /^\$\d+(?:\.\d{2})?(?: - \$\d+(?:\.\d{2})?)? per (?:audit|hour|day|week|month|year)$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const REF_PATTERN = /^HTL-\d{5}-\d{8}-[a-z0-9]+(?:-[a-z0-9]+)*-\d{2}$/;
 const TITLE_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const STATE_PATTERN = /^[A-Z]{2}$/;
 
@@ -79,9 +79,11 @@ function normalizePostalCode(value: unknown, index: number): string {
 function normalizeJob(value: unknown, index: number): Job {
   const record = asRecord(value, index);
   const referencenumber = requiredString(record, "referencenumber", index);
-  if (!REF_PATTERN.test(referencenumber)) {
+  const dated = parseDatedJobRef(referencenumber);
+  const stable = isStableSlug(referencenumber);
+  if (!dated && !stable) {
     throw new JobsDataError(
-      `jobs[${index}].referencenumber must look like HTL-03060-20261109-store-auditor-01: HTL, a 5-digit ZIP, YYYYMMDD, a lowercase hyphenated title slug, and a two-digit sequence.`,
+      `jobs[${index}].referencenumber must be a stable slug such as HTL-03060-store-auditor, or a legacy dated id.`,
     );
   }
 
@@ -145,12 +147,27 @@ function normalizeJob(value: unknown, index: number): Job {
   }
 
   const postalcode = normalizePostalCode(record.postalcode, index);
-  const expectedPrefix = `HTL-${postalcode}-${date_posted.replaceAll("-", "")}-${title_id}-`;
-  const sequence = referencenumber.slice(expectedPrefix.length);
-  if (!referencenumber.startsWith(expectedPrefix) || !/^\d{2}$/.test(sequence)) {
-    throw new JobsDataError(
-      `jobs[${index}].referencenumber must start with ${expectedPrefix} and end with a two-digit sequence such as 01. Never reuse a reference number.`,
-    );
+  if (dated) {
+    if (dated.postalcode !== postalcode || dated.title_id !== title_id) {
+      throw new JobsDataError(
+        `jobs[${index}].referencenumber must use ZIP ${postalcode} and title ${title_id}.`,
+      );
+    }
+  } else if (!referencenumber.startsWith(`HTL-${postalcode}-`)) {
+    throw new JobsDataError(`jobs[${index}].referencenumber must start with HTL-${postalcode}-.`);
+  }
+
+  let slug: string | undefined;
+  if (typeof record.slug === "string" && record.slug.trim() !== "") {
+    slug = record.slug.trim();
+    if (!isStableSlug(slug) || isDatedJobRef(slug)) {
+      throw new JobsDataError(
+        `jobs[${index}].slug must look like HTL-03060-store-auditor, with no date.`,
+      );
+    }
+    if (!slug.startsWith(`HTL-${postalcode}-`)) {
+      throw new JobsDataError(`jobs[${index}].slug must start with HTL-${postalcode}-.`);
+    }
   }
 
   let metro: string | undefined;
@@ -177,6 +194,16 @@ function normalizeJob(value: unknown, index: number): Job {
       throw new JobsDataError(`jobs[${index}].priority must be an integer from 1 to 5.`);
     }
     priority = number as Priority;
+  }
+
+  let content_updated: string | undefined;
+  if (typeof record.content_updated === "string" && record.content_updated.trim() !== "") {
+    content_updated = record.content_updated.trim();
+    if (!DATE_PATTERN.test(content_updated) || Number.isNaN(Date.parse(`${content_updated}T00:00:00Z`))) {
+      throw new JobsDataError(
+        `jobs[${index}].content_updated must be an ISO-8601 date, YYYY-MM-DD.`,
+      );
+    }
   }
 
   let valid_through: string | undefined;
@@ -208,6 +235,7 @@ function normalizeJob(value: unknown, index: number): Job {
 
   return {
     referencenumber,
+    ...(slug ? { slug } : {}),
     requisitionid,
     title,
     title_id,
@@ -221,6 +249,7 @@ function normalizeJob(value: unknown, index: number): Job {
     description_html,
     status: status as JobStatus,
     date_posted,
+    ...(content_updated ? { content_updated } : {}),
     ...(date_added ? { date_added } : {}),
     ...(priority ? { priority } : {}),
     ...(valid_through ? { valid_through } : {}),
@@ -233,14 +262,21 @@ export function parseJobs(source: unknown): Job[] {
   }
 
   const jobs = source.map((entry, index) => normalizeJob(entry, index));
-  const seen = new Set<string>();
+  const seenRefs = new Set<string>();
+  const seenSlugs = new Set<string>();
   for (const job of jobs) {
-    if (seen.has(job.referencenumber)) {
+    if (seenRefs.has(job.referencenumber)) {
       throw new JobsDataError(
         `referencenumber ${job.referencenumber} is used more than once. Indeed keeps only the first.`,
       );
     }
-    seen.add(job.referencenumber);
+    seenRefs.add(job.referencenumber);
+    if (job.slug) {
+      if (seenSlugs.has(job.slug)) {
+        throw new JobsDataError(`slug ${job.slug} is used more than once.`);
+      }
+      seenSlugs.add(job.slug);
+    }
   }
   return jobs;
 }
@@ -253,7 +289,7 @@ export { decodeReferencenumber };
 
 export function findJob(referencenumber: string): Job | undefined {
   const ref = decodeReferencenumber(referencenumber);
-  return loadJobs().find((job) => job.referencenumber === ref);
+  return loadJobs().find((job) => job.slug === ref || job.referencenumber === ref);
 }
 
 function priorityRank(job: Job): number {
@@ -274,6 +310,8 @@ export function compareJobs(a: Job, b: Job): number {
   if (byCity !== 0) return byCity;
   const byZip = a.postalcode.localeCompare(b.postalcode, "en");
   if (byZip !== 0) return byZip;
+  const bySlug = (a.slug ?? a.referencenumber).localeCompare(b.slug ?? b.referencenumber, "en");
+  if (bySlug !== 0) return bySlug;
   return a.referencenumber.localeCompare(b.referencenumber, "en");
 }
 

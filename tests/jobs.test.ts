@@ -8,10 +8,10 @@ import { parseJobs } from "../lib/jobs";
 import { buildOnelink } from "../lib/onelink";
 
 const sample = parseJobs(sampleJobs);
-const nashua = sample.find((job) => job.referencenumber === "HTL-03060-20261101-store-auditor-01");
-const secaucus = sample.find((job) => job.referencenumber === "HTL-07094-20261102-store-auditor-01");
-const hackensack = sample.find((job) => job.referencenumber === "HTL-07601-20261103-store-auditor-01");
-const cambridge = sample.find((job) => job.referencenumber === "HTL-02139-20260915-store-auditor-01");
+const nashua = sample.find((job) => job.referencenumber === "HTL-03060-store-auditor");
+const secaucus = sample.find((job) => job.referencenumber === "HTL-07094-store-auditor");
+const hackensack = sample.find((job) => job.referencenumber === "HTL-07601-store-auditor");
+const cambridge = sample.find((job) => job.referencenumber === "HTL-02139-store-auditor");
 
 describe("jobs.json", () => {
   it("keeps leading zeros on postal codes", () => {
@@ -28,7 +28,7 @@ describe("jobs.json", () => {
     const open = sample.filter((job) => job.status === "open");
     assert.equal(open.length, 3);
     assert.equal(
-      open.some((job) => job.referencenumber === "HTL-02139-20260915-store-auditor-01"),
+      open.some((job) => job.referencenumber === "HTL-02139-store-auditor"),
       false,
     );
     assert.equal(
@@ -81,7 +81,7 @@ describe("OneLink", () => {
       const href = buildOnelink(nashua);
       assert.equal(
         href,
-        `${ONELINK_BASE}&af_adset=store-auditor&af_sub1=03060&af_sub2=HTL-03060-20261101-store-auditor-01`,
+        `${ONELINK_BASE}&af_adset=store-auditor&af_sub1=03060&af_sub2=HTL-03060-store-auditor`,
       );
       assert.equal(getOnelinkBaseUrl(), ONELINK_BASE);
       assert.equal(href.includes("indeed.hetalretail.com"), false);
@@ -95,7 +95,7 @@ describe("OneLink", () => {
       assert.equal(url.searchParams.get("af_web_dp"), "https://www.hetalretail.com/become-a-hetalite");
       assert.equal(url.searchParams.get("af_adset"), "store-auditor");
       assert.equal(url.searchParams.get("af_sub1"), "03060");
-      assert.equal(url.searchParams.get("af_sub2"), "HTL-03060-20261101-store-auditor-01");
+      assert.equal(url.searchParams.get("af_sub2"), "HTL-03060-store-auditor");
     } finally {
       if (previous === undefined) delete process.env.ONELINK_BASE_URL;
       else process.env.ONELINK_BASE_URL = previous;
@@ -106,7 +106,7 @@ describe("OneLink", () => {
     assert.ok(secaucus);
     const url = new URL(buildOnelink(secaucus));
     assert.equal(url.searchParams.get("af_sub1"), "07094");
-    assert.equal(url.searchParams.get("af_sub2"), "HTL-07094-20261102-store-auditor-01");
+    assert.equal(url.searchParams.get("af_sub2"), "HTL-07094-store-auditor");
   });
 
   it("replaces pid for a board and never adds a second c or pid", () => {
@@ -209,7 +209,7 @@ describe("JobPosting", () => {
     assert.equal("baseSalary" in schema, false);
     assert.equal(nashua.pay, "$6 - $17 per audit");
     assert.equal(schema.description.includes("$6 to $17 per audit, depending on size"), true);
-    assert.equal(schema.url, "http://127.0.0.1:43123/jobs/HTL-03060-20261101-store-auditor-01");
+    assert.equal(schema.url, "http://127.0.0.1:43123/jobs/HTL-03060-store-auditor");
   });
 
   it("reads the four sample fixtures", () => {
@@ -218,9 +218,11 @@ describe("JobPosting", () => {
     const refs = jobs.map((job) => job.referencenumber);
     assert.equal(new Set(refs).size, refs.length);
     for (const job of jobs) {
-      const expected = `HTL-${job.postalcode}-${job.date_posted.replaceAll("-", "")}-${job.title_id}-01`;
+      const expected = `HTL-${job.postalcode}-${job.title_id}`;
       assert.equal(job.referencenumber, expected);
-      assert.match(job.referencenumber, /^HTL-\d{5}-\d{8}-[a-z0-9]+(?:-[a-z0-9]+)*-\d{2}$/);
+      assert.equal(job.slug, expected);
+      assert.match(job.referencenumber, /^HTL-\d{5}-[a-z0-9]+(?:-[a-z0-9]+)*$/);
+      assert.equal(/\d{8}/.test(job.referencenumber), false);
     }
   });
 });

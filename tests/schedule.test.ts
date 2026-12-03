@@ -98,7 +98,9 @@ describe("title pool", () => {
     const job = open[0];
     assert.ok(job);
     assert.equal(job.title, "Flexible Gig | Shelf Auditor | Available Now");
-    assert.equal(job.referencenumber, "HTL-03060-20261118-flexible-gig-shelf-auditor-01");
+    assert.equal(job.slug, "HTL-03060-flexible-gig-shelf-auditor");
+    assert.equal(job.referencenumber, "HTL-03060-flexible-gig-shelf-auditor");
+    assert.equal(job.date_posted, "2026-11-16");
     const xml = buildFeedXml(jobs, "https://www.hetalretail.com");
     assert.equal(
       xml.includes("<title><![CDATA[Flexible Gig | Shelf Auditor | Available Now]]></title>"),

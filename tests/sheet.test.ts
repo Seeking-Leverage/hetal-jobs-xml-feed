@@ -34,24 +34,29 @@ describe("sheet import", () => {
       ["03060", "07094", "78006"],
     );
     assert.equal(open.every((job) => job.title === dayTitle.title && job.title_id === dayTitle.title_id), true);
-    assert.equal(open.every((job) => job.date_posted === "2026-11-05" && job.valid_through === "2026-11-05"), true);
+    assert.equal(open.every((job) => job.valid_through && job.valid_through >= "2026-11-05"), true);
     assert.equal(open.every((job) => job.pay === "$6 - $17 per audit"), true);
     const nashua = open.find((job) => job.postalcode === "03060");
     assert.equal(nashua?.city, "Nashua");
     assert.equal(nashua?.state, "NH");
     assert.equal(nashua?.metro, "Boston, MA");
-    assert.equal(nashua?.referencenumber, `HTL-03060-20261105-${dayTitle.title_id}-01`);
+    assert.equal(nashua?.slug, `HTL-03060-${dayTitle.title_id}`);
+    assert.equal(nashua?.referencenumber, `HTL-03060-${dayTitle.title_id}`);
+    assert.equal(nashua?.date_posted, "2026-11-02");
     assert.equal(nashua?.date_added, "2026-11-02");
+    assert.equal(nashua?.valid_through, "2026-12-02");
     assert.equal(nashua?.priority, 1);
     const boerne = open.find((job) => job.postalcode === "78006");
     assert.equal(boerne?.date_added, "2026-10-12");
+    assert.equal(boerne?.date_posted, "2026-10-12");
+    assert.equal(boerne?.valid_through, "2026-11-11");
     assert.equal(boerne?.priority, 2);
     const xml = buildFeedXml(thursday, "https://www.hetalretail.com");
     assert.equal(xml.includes("channel="), false);
     assert.equal(xml.includes("source="), false);
     assert.equal(
       xml.includes(
-        `<url><![CDATA[https://www.hetalretail.com/jobs/HTL-03060-20261105-${dayTitle.title_id}-01]]></url>`,
+        `<url><![CDATA[https://www.hetalretail.com/jobs/HTL-03060-${dayTitle.title_id}]]></url>`,
       ),
       true,
     );
@@ -133,53 +138,57 @@ describe("sheet import", () => {
     assert.equal(next.find((job) => job.postalcode === "78023")?.status, "closed");
   });
 
-  it("gives every ZIP the day's title and a new reference on the next day", () => {
+  it("keeps slug, referencenumber, title, and datePosted unchanged across days", () => {
     const rows = parseSheet(csv).rows;
+    const identity = (job: { slug?: string; referencenumber: string; title: string; date_posted: string }) =>
+      `${job.slug}|${job.referencenumber}|${job.title}|${job.date_posted}`;
     let jobs = syncSheetJobs(rows, [], "2026-11-17", titles);
-    let previousRefs: string[] = [];
+    const first = jobs
+      .filter((job) => job.status === "open")
+      .map(identity)
+      .sort();
     for (let offset = 0; offset < 8; offset += 1) {
       const day = `2026-11-${String(17 + offset).padStart(2, "0")}`;
       jobs = syncSheetJobs(rows, offset === 0 ? [] : jobs, day, titles);
       const open = jobs.filter((job) => job.status === "open");
-      const title = titleForDate(day, titles);
+      const firstTitle = titleForDate("2026-11-17", titles);
       assert.equal(open.length, 3);
-      assert.equal(open.every((job) => job.title === title.title && job.title_id === title.title_id), true);
-      assert.equal(open.every((job) => job.date_posted === day && job.valid_through === day), true);
-      assert.equal(buildFeedXml(jobs, "https://www.hetalretail.com").includes("<job>"), true);
-      const refs = open.map((job) => job.referencenumber).sort();
-      if (offset > 0) {
-        assert.equal(refs.some((ref) => previousRefs.includes(ref)), false);
-        assert.equal(
-          jobs.some((job) => job.status === "closed" && job.date_posted === `2026-11-${String(16 + offset).padStart(2, "0")}`),
-          true,
-        );
-      }
+      assert.equal(open.every((job) => job.title === firstTitle.title && job.title_id === firstTitle.title_id), true);
+      assert.equal(open.every((job) => job.slug === job.referencenumber), true);
+      assert.equal(open.every((job) => job.slug && !/\d{8}/.test(job.slug)), true);
+      assert.deepEqual(open.map(identity).sort(), first);
+      const xml = buildFeedXml(jobs, "https://www.hetalretail.com");
+      assert.equal(xml.includes("<job>"), true);
+      assert.equal(xml.includes(`<date><![CDATA[${open[0]?.date_posted}]]></date>`), true);
       const again = syncSheetJobs(rows, jobs, day, titles);
       assert.deepEqual(
-        again.filter((job) => job.status === "open").map((job) => job.referencenumber).sort(),
-        refs,
+        again.filter((job) => job.status === "open").map(identity).sort(),
+        first,
       );
-      previousRefs = refs;
       jobs = again;
     }
   });
 
-  it("reuses the same reference on a second sync and does not reuse it for a new title", () => {
+  it("reuses the same slug after a ZIP leaves the sheet and returns", () => {
     const rows = parseSheet(csv).rows;
     const firstTitle = titleForDate("2026-11-05", titles);
     const nextTitle = titleForDate("2026-11-10", titles);
     const first = syncSheetJobs(rows, [], "2026-11-05", titles);
     const again = syncSheetJobs(rows, first, "2026-11-05", titles);
     assert.deepEqual(
-      again.filter((job) => job.status === "open").map((job) => job.referencenumber).sort(),
-      first.filter((job) => job.status === "open").map((job) => job.referencenumber).sort(),
+      again.filter((job) => job.status === "open").map((job) => job.slug).sort(),
+      first.filter((job) => job.status === "open").map((job) => job.slug).sort(),
     );
-    const next = syncSheetJobs(rows, again, "2026-11-10", titles);
-    const nashua = next.filter((job) => job.postalcode === "03060");
+    const withoutNashua = rows.filter((row) => row.postalcode !== "03060");
+    const closed = syncSheetJobs(withoutNashua, again, "2026-11-10", titles);
+    const nashuaClosed = closed.find((job) => job.postalcode === "03060");
+    assert.equal(nashuaClosed?.status, "closed");
+    assert.equal(nashuaClosed?.slug, `HTL-03060-${firstTitle.title_id}`);
+    const restored = syncSheetJobs(rows, closed, "2026-11-10", titles);
+    const nashua = restored.find((job) => job.postalcode === "03060" && job.status === "open");
     assert.notEqual(firstTitle.title_id, nextTitle.title_id);
-    assert.equal(nashua.filter((job) => job.status === "open").length, 1);
-    assert.equal(nashua.find((job) => job.status === "open")?.title_id, nextTitle.title_id);
-    assert.equal(nashua.some((job) => job.status === "closed" && job.title_id === firstTitle.title_id), true);
+    assert.equal(nashua?.slug, nashuaClosed?.slug);
+    assert.equal(nashua?.title_id, firstTitle.title_id);
   });
 
   it("closes a ZIP that leaves the sheet", () => {
@@ -194,11 +203,11 @@ describe("sheet import", () => {
 
   it("does not open the sample fixtures", () => {
     const jobs = syncSheetJobs(parseSheet(csv).rows, parseJobs(sampleJobs), "2026-11-05", titles);
-    const fixture = jobs.find((job) => job.referencenumber === "HTL-02139-20260915-store-auditor-01");
+    const fixture = jobs.find((job) => job.referencenumber === "HTL-02139-store-auditor");
     assert.equal(fixture?.status, "closed");
     assert.equal(
-      jobCanonicalUrl("https://www.hetalretail.com", "HTL-03060-20261105-mystery-shopper-01"),
-      "https://www.hetalretail.com/jobs/HTL-03060-20261105-mystery-shopper-01",
+      jobCanonicalUrl("https://www.hetalretail.com", "HTL-03060-mystery-shopper"),
+      "https://www.hetalretail.com/jobs/HTL-03060-mystery-shopper",
     );
   });
 
@@ -206,11 +215,11 @@ describe("sheet import", () => {
     assert.equal(publicSiteOrigin("http://127.0.0.1:43123", true), "https://www.hetalretail.com");
     assert.equal(publicSiteOrigin("https://hetal-jobs.vercel.app", true), "https://www.hetalretail.com");
     assert.equal(
-      jobCanonicalUrl("http://127.0.0.1:43123", "HTL-03060-20261105-mystery-shopper-01", true),
-      "https://www.hetalretail.com/jobs/HTL-03060-20261105-mystery-shopper-01",
+      jobCanonicalUrl("http://127.0.0.1:43123", "HTL-03060-mystery-shopper", true),
+      "https://www.hetalretail.com/jobs/HTL-03060-mystery-shopper",
     );
     assert.equal(
-      jobCanonicalUrl("https://www.hetalretail.com", "HTL-03060-20261105-mystery-shopper-01").includes("/jobs/jobs/"),
+      jobCanonicalUrl("https://www.hetalretail.com", "HTL-03060-mystery-shopper").includes("/jobs/jobs/"),
       false,
     );
   });

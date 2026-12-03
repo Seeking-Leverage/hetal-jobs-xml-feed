@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { loadLocalEnv } from "../lib/env-file";
 import { closedReferencenumbers } from "../lib/closed";
+import { buildJobRoutes } from "../lib/job-url";
 import { loadJobs } from "../lib/jobs";
 import { parseTitlePool, recordTitleDay, titleForDate, type TitleHistoryEntry } from "../lib/schedule";
 import { DEFAULT_CSV_URL, parseSheet, todayInNewYork } from "../lib/sheet";
@@ -42,6 +43,10 @@ async function main() {
   fs.writeFileSync(
     path.join(root, "data", "closed-refs.json"),
     `${JSON.stringify(closedReferencenumbers(jobs), null, 2)}\n`,
+  );
+  fs.writeFileSync(
+    path.join(root, "data", "job-routes.json"),
+    `${JSON.stringify(buildJobRoutes(jobs), null, 2)}\n`,
   );
   const title = titleForDate(today, pool);
   const history = fs.existsSync(historyPath)
