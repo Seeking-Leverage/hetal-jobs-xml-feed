@@ -178,5 +178,10 @@
     "date": "2026-12-22",
     "title": "In-Store Shelf Auditor - No Driving",
     "title_id": "shelf-auditor-no-driving"
+  },
+  {
+    "date": "2026-12-23",
+    "title": "In-Store Auditor",
+    "title_id": "in-store-auditor"
   }
 ]
